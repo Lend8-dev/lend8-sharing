@@ -88,3 +88,36 @@ fn registration_pages() -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// A nested page route (`persons/new`, `mortgages/new`, ...) is reachable.
+///
+/// The SDUI renderer requests `/v1/admin/ui/{page}` with the page's own
+/// route, and every create form in this vertical lives on a nested route.
+/// The router must therefore match a MULTI-SEGMENT page path - the
+/// single-segment `{page}` pattern answered 404 for every create form, so the
+/// console navigated to the page and then rendered "Empty response (status
+/// 404)" instead of the form.
+///
+/// The assertion reads the router's own route table (the same debug rendering
+/// `sentin8 shell`'s drift guard parses). The wildcard must be literally
+/// `{*page}`: the drift guard normalizes it to `{page}` for the
+/// OpenAPI comparison, so the normalized list cannot tell the two apart.
+#[test]
+fn every_nested_page_route_is_served() {
+    let router: axum::Router<lend8_sharing::handlers::AppState> =
+        lend8_sharing::server::routes(axum::Router::new());
+    let table = format!("{router:#?}");
+    assert!(
+        table.contains("/v1/admin/ui/{*page}"),
+        "the admin UI page route is not a wildcard - a nested page route such \
+         as 'persons/new' would 404 for every create form"
+    );
+    let nested: Vec<String> = registration_pages()
+        .into_iter()
+        .filter(|r| r.contains('/'))
+        .collect();
+    assert!(
+        !nested.is_empty(),
+        "the service registers at least one nested page route (a create form)"
+    );
+}
