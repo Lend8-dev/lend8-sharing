@@ -1,0 +1,13 @@
+{
+  "vertical": "lend8",
+  "services": [
+    {
+      "service_type": "lend8:sharing",
+      "telemetry_property": {
+        "slug": "sharing",
+        "name": "Lend8:Sharing Telemetry"
+      },
+      "exposure": "internal"
+    }
+  ]
+}
