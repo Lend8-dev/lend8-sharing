@@ -51,10 +51,20 @@ pub struct ShareView {
     pub id: Uuid,
     /// The sender.
     pub sender_id: Uuid,
+    /// The sender name.
+    pub sender: Option<String>,
+    /// The sender email.
+    pub sender_email: Option<String>,
+    /// The receiver name.
+    pub receiver: Option<String>,
     /// The receiver email.
     pub receiver_email: String,
     /// The deal being shared.
     pub mortgage_id: Uuid,
+    /// The model the reference points at.
+    pub model_ref: String,
+    /// The URL the receiver is sent to.
+    pub url: Option<String>,
     /// Optional note from the sender.
     pub note: Option<String>,
     /// Creation timestamp.
@@ -66,10 +76,20 @@ pub struct ShareView {
 pub struct ShareBody {
     /// The sender.
     pub sender_id: Uuid,
+    /// The sender name.
+    pub sender: Option<String>,
+    /// The sender email.
+    pub sender_email: Option<String>,
+    /// The receiver name.
+    pub receiver: Option<String>,
     /// The receiver email.
     pub receiver_email: String,
     /// The deal being shared.
     pub mortgage_id: Uuid,
+    /// The model the reference points at.
+    pub model_ref: Option<String>,
+    /// The URL the receiver is sent to.
+    pub url: Option<String>,
     /// Optional note from the sender.
     pub note: Option<String>,
 }
@@ -158,16 +178,31 @@ pub async fn create_share(
         .await
         .map_err(err_db)?;
 
+    let model_ref = body
+        .model_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mortgage")
+        .to_string();
     let row = sqlx::query(
-        "INSERT INTO sharing.shares (id, env_id, sender_id, receiver_email, mortgage_id, note) \
-         VALUES ($1, $2, $3, $4, $5, $6) \
-         RETURNING id, sender_id, receiver_email, mortgage_id, note, created_at",
+        "INSERT INTO sharing.shares \
+         (id, env_id, sender_id, sender, sender_email, receiver, receiver_email, \
+          mortgage_id, model_ref, url, note) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+         RETURNING id, sender_id, sender, sender_email, receiver, receiver_email, \
+                   mortgage_id, model_ref, url, note, created_at",
     )
     .bind(id)
     .bind(a.env_id())
     .bind(body.sender_id)
+    .bind(&body.sender)
+    .bind(&body.sender_email)
+    .bind(&body.receiver)
     .bind(&email)
     .bind(body.mortgage_id)
+    .bind(&model_ref)
+    .bind(&body.url)
     .bind(&body.note)
     .fetch_one(&mut *conn)
     .await
@@ -178,8 +213,13 @@ pub async fn create_share(
     let payload = serde_json::json!({
         "share_id": id,
         "sender_id": body.sender_id,
+        "sender": body.sender,
+        "sender_email": body.sender_email,
+        "receiver": body.receiver,
         "receiver_email": email,
         "mortgage_id": body.mortgage_id,
+        "model_ref": model_ref,
+        "url": body.url,
         "note": body.note,
     });
     sentin8::bus::outbox::insert_outbox_row(
@@ -195,14 +235,22 @@ pub async fn create_share(
     // Record the share in the audit table, then delete the one-shot row: a
     // share link is never replayed.
     sqlx::query(
-        "INSERT INTO sharing.share_audit (env_id, share_id, sender_id, receiver_email, mortgage_id) \
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO sharing.share_audit \
+         (env_id, share_id, sender_id, sender, sender_email, receiver, receiver_email, \
+          mortgage_id, model_ref, url, note) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(a.env_id())
     .bind(id)
     .bind(body.sender_id)
+    .bind(&body.sender)
+    .bind(&body.sender_email)
+    .bind(&body.receiver)
     .bind(&email)
     .bind(body.mortgage_id)
+    .bind(&model_ref)
+    .bind(&body.url)
+    .bind(&body.note)
     .execute(&mut *conn)
     .await
     .map_err(err_db)?;
@@ -228,11 +276,40 @@ pub async fn create_share(
         .map_err(err_db)?;
 
     conn.commit().await.map_err(err_db)?;
+
+    // Post the share notification through Sentin8:Post. Bounded and
+    // non-fatal: the share is already recorded, so a refused notice is
+    // skipped rather than failing the write.
+    if let Some(http) = state.config.notify_http.as_ref() {
+        let sender = body.sender.as_deref().unwrap_or("Someone");
+        let subject = format!("{sender} shared a deal with you");
+        let shared_body = match body.note.as_deref() {
+            Some(note) => format!("{sender} shared a deal with you. Note: {note}"),
+            None => format!("{sender} shared a deal with you."),
+        };
+        let _ = crate::notify::send_notice(
+            http,
+            &state.config.sentin8_post_url,
+            a.env_id(),
+            None,
+            Some(&email),
+            &subject,
+            &shared_body,
+            "deal_share",
+        )
+        .await;
+    }
+
     Ok(Json(ShareView {
         id,
         sender_id: row.get("sender_id"),
+        sender: row.get("sender"),
+        sender_email: row.get("sender_email"),
+        receiver: row.get("receiver"),
         receiver_email: row.get("receiver_email"),
         mortgage_id: row.get("mortgage_id"),
+        model_ref: row.get("model_ref"),
+        url: row.get("url"),
         note: row.get("note"),
         created_at: row.get("created_at"),
     }))
@@ -269,7 +346,8 @@ pub async fn list_shares(
         .map_err(err_db)?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let rows = sqlx::query(
-        "SELECT id, sender_id, receiver_email, mortgage_id, note, created_at \
+        "SELECT id, sender_id, sender, sender_email, receiver, receiver_email, \
+                mortgage_id, model_ref, url, note, created_at \
          FROM sharing.shares WHERE env_id = $1 \
            AND ($2::UUID IS NULL OR sender_id = $2) \
            AND ($3::UUID IS NULL OR mortgage_id = $3) \
@@ -315,7 +393,8 @@ pub async fn get_share(
         .await
         .map_err(err_db)?;
     let row = sqlx::query(
-        "SELECT id, sender_id, receiver_email, mortgage_id, note, created_at \
+        "SELECT id, sender_id, sender, sender_email, receiver, receiver_email, \
+                mortgage_id, model_ref, url, note, created_at \
          FROM sharing.shares WHERE env_id = $1 AND id = $2",
     )
     .bind(a.env_id())
@@ -335,8 +414,13 @@ fn row_to_share(row: sqlx::postgres::PgRow) -> ShareView {
     ShareView {
         id: row.get("id"),
         sender_id: row.get("sender_id"),
+        sender: row.get("sender"),
+        sender_email: row.get("sender_email"),
+        receiver: row.get("receiver"),
         receiver_email: row.get("receiver_email"),
         mortgage_id: row.get("mortgage_id"),
+        model_ref: row.get("model_ref"),
+        url: row.get("url"),
         note: row.get("note"),
         created_at: row.get("created_at"),
     }
@@ -400,8 +484,13 @@ mod tests {
     fn a_valid_share_passes_validation() {
         let body = ShareBody {
             sender_id: Uuid::new_v4(),
+            sender: Some("Ada Example".into()),
+            sender_email: Some("ada@example.com".into()),
+            receiver: Some("Bob Receiver".into()),
             receiver_email: "receiver@example.com".into(),
             mortgage_id: Uuid::new_v4(),
+            model_ref: None,
+            url: None,
             note: Some("Please review".into()),
         };
         assert!(validate_share(&body).is_ok());
@@ -412,8 +501,13 @@ mod tests {
         for bad in ["receiver", "receiver@", "@example.com", "receiver@example"] {
             let body = ShareBody {
                 sender_id: Uuid::new_v4(),
+                sender: None,
+                sender_email: None,
+                receiver: None,
                 receiver_email: bad.into(),
                 mortgage_id: Uuid::new_v4(),
+                model_ref: None,
+                url: None,
                 note: None,
             };
             assert!(validate_share(&body).is_err(), "expected {bad} refused");

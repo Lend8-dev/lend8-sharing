@@ -339,7 +339,8 @@ pub async fn admin_shares(
         .await
         .map_err(|_| db_err())?;
     let rows = sqlx::query(
-        "SELECT share_id, mortgage_id, receiver_email, recorded_at \
+        "SELECT share_id, mortgage_id, sender, sender_email, receiver, receiver_email, \
+                model_ref, url, note, recorded_at \
          FROM sharing.share_audit WHERE env_id = $1 ORDER BY recorded_at DESC LIMIT 200",
     )
     .bind(env_id)
@@ -356,7 +357,13 @@ pub async fn admin_shares(
                 "id": share_id.to_string(),
                 "share_id": share_id.to_string(),
                 "mortgage_id": mortgage_id.to_string(),
+                "sender": row.get::<Option<String>, _>("sender"),
+                "sender_email": row.get::<Option<String>, _>("sender_email"),
+                "receiver": row.get::<Option<String>, _>("receiver"),
                 "receiver_email": row.get::<String, _>("receiver_email"),
+                "model_ref": row.get::<String, _>("model_ref"),
+                "url": row.get::<Option<String>, _>("url"),
+                "note": row.get::<Option<String>, _>("note"),
                 "recorded_at": row.get::<chrono::DateTime<chrono::Utc>, _>("recorded_at").to_rfc3339(),
             })
         })
@@ -393,9 +400,14 @@ pub async fn admin_create_share(
         .map_err(|_| (StatusCode::BAD_REQUEST, "mortgage_id must be a UUID".to_string()))?;
     let request = crate::handlers::ShareBody {
         sender_id,
+        sender: text_value(&body["sender"]),
+        sender_email: text_value(&body["sender_email"]),
+        receiver: text_value(&body["receiver"]),
         receiver_email: text_value(&body["receiver_email"])
             .ok_or_else(|| (StatusCode::BAD_REQUEST, "receiver_email is required".to_string()))?,
         mortgage_id,
+        model_ref: text_value(&body["model_ref"]),
+        url: text_value(&body["url"]),
         note: text_value(&body["note"]),
     };
     let _ = crate::handlers::create_share(State(state), headers, Json(request)).await?;

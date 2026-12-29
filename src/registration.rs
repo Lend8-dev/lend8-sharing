@@ -26,7 +26,8 @@ const M2M_GRANTS: &[M2mGrant] = &[
             "sentin8:bus:consume",
             "sentin8:stat:measure",
             "lend8:sharing:admin",
-        ],
+        
+            "sentin8:post:write",],
     },
     M2mGrant {
         workload: "sharing",

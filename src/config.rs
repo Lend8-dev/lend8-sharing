@@ -23,6 +23,10 @@ pub struct SharingConfig {
     pub sentin8_domain: String,
     /// Shared Auth client.
     pub sentin8_auth_client: AuthClient,
+    /// Sentin8:Post base URL (notifications).
+    pub sentin8_post_url: String,
+    /// Certificate-presenting HTTP client for Sentin8:Post notices.
+    pub notify_http: Option<reqwest::Client>,
 }
 
 impl std::fmt::Debug for SharingConfig {
@@ -56,6 +60,8 @@ impl SharingConfig {
             sentin8_auth_issuer: issuer.clone(),
             sentin8_bus_url: env::var("SENTIN8_BUS_URL").unwrap_or_else(|_| cfg.sentin8_bus_url()),
             sentin8_domain: cfg.domain().to_string(),
+            sentin8_post_url: env::var("SENTIN8_POST_URL").unwrap_or_else(|_| cfg.sentin8_post_url()),
+            notify_http: None,
             sentin8_auth_client: AuthClient::new(ClientOptions {
                 base_url: issuer,
                 ..Default::default()

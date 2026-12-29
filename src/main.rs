@@ -14,6 +14,8 @@ mod config;
 #[allow(dead_code)]
 mod handlers;
 #[allow(dead_code)]
+mod notify;
+#[allow(dead_code)]
 mod openapi;
 #[allow(dead_code)]
 mod policy;

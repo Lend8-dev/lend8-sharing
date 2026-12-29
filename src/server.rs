@@ -11,7 +11,8 @@ use axum::routing::get;
 
 /// Build the sharing service state from the shell core.
 pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<AppState> {
-    let config = crate::config::SharingConfig::from_env();
+    #[allow(unused_mut)]
+    let mut config = crate::config::SharingConfig::from_env();
     let workload_registry = match sentin8::auth::workload_registry::WorkloadMap::boot_load(
         "lend8:sharing",
     )
@@ -23,6 +24,29 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             sentin8::auth::workload_registry::WorkloadMap::boot_load_empty("lend8:sharing")
         }
     };
+    // Certificate-presenting HTTP client for Sentin8:Post notices. A
+    // failed mint leaves the transport absent so notices are skipped (the
+    // recorded change stands; the notice is not a money path).
+    match sentin8::auth::m2m::ensure_workload_certificate(
+        &config.sentin8_auth_issuer,
+        "lend8:sharing",
+        &sentin8::auth::m2m::platform_ca_path(),
+    )
+    .await
+    {
+        Ok(cert) => {
+            let mtls = sentin8::middleware::mtls::MtlsConfig::new(
+                &cert.ca_cert_path,
+                &cert.cert_path,
+                &cert.key_path,
+            );
+            match sentin8::middleware::mtls::build_mtls_client(&mtls) {
+                Ok(client) => config.notify_http = Some(client),
+                Err(error) => tracing::warn!(%error, "sharing: notify transport unavailable"),
+            }
+        }
+        Err(error) => tracing::warn!(%error, "sharing: notify certificate unavailable"),
+    }
     Ok(AppState {
         config: std::sync::Arc::new(config),
         pool: core.pool.clone(),

@@ -13,8 +13,13 @@ CREATE TABLE IF NOT EXISTS sharing.shares (
     id              UUID NOT NULL,
     env_id          UUID NOT NULL,
     sender_id       UUID NOT NULL,
+    sender          TEXT,
+    sender_email    TEXT,
+    receiver        TEXT,
     receiver_email  TEXT NOT NULL,
     mortgage_id     UUID NOT NULL,
+    model_ref       TEXT NOT NULL DEFAULT 'mortgage',
+    url             TEXT,
     note            TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (env_id, id)
@@ -27,8 +32,14 @@ CREATE TABLE IF NOT EXISTS sharing.share_audit (
     env_id          UUID NOT NULL,
     share_id        UUID NOT NULL,
     sender_id       UUID NOT NULL,
+    sender          TEXT,
+    sender_email    TEXT,
+    receiver        TEXT,
     receiver_email  TEXT NOT NULL,
     mortgage_id     UUID NOT NULL,
+    model_ref       TEXT NOT NULL DEFAULT 'mortgage',
+    url             TEXT,
+    note            TEXT,
     recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_share_audit_mortgage
