@@ -52,6 +52,35 @@ async fn every_page_data_endpoint_is_served() {
     }
 }
 
+/// Every select field a page publishes declares its option list.
+///
+/// A select renders its dropdown from `options`; a select with no options
+/// paints an empty menu in the console, so the operator cannot choose a value
+/// and the form never submits.
+#[test]
+fn every_select_field_declares_options() {
+    for route in registration_pages() {
+        let def = lend8_sharing::admin_ui::page_definition(&route).expect("page resolves");
+        for widget in &def.widgets {
+            let json = serde_json::to_value(widget).expect("widget serializes");
+            let Some(fields) = json.get("fields").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for field in fields {
+                if field.get("field_type").and_then(|v| v.as_str()) != Some("select") {
+                    continue;
+                }
+                let key = field.get("key").and_then(|v| v.as_str()).unwrap_or("?");
+                let options = field.get("options").and_then(|v| v.as_array());
+                assert!(
+                    options.is_some_and(|o| !o.is_empty()),
+                    "page '{route}' field '{key}' is a select with no options"
+                );
+            }
+        }
+    }
+}
+
 /// The registered page routes, read from the service registration itself.
 fn registration_pages() -> Vec<String> {
     lend8_sharing::registration::admin_ui_pages()
